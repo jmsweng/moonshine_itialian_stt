@@ -18,3 +18,4 @@ requests
 openai            # client for any OpenAI-compatible LLM endpoint (llama.cpp, Ollama, vLLM, hosted)
 sounddevice       # only for tools/record_kiosk.py
 onnxruntime       # for the export load test on CPU
+onnx-shrink-ray   # used by moonshine's quantize-streaming-model.sh
