@@ -5,8 +5,8 @@
 #   bash export/60_export.sh $DATA_ROOT/runs/full_small/best small
 #
 # Steps:
-#  1. get the published tokenizer.bin + a reference streaming model folder (Spanish, same
-#     shared 32,768-token vocab) from the moonshine-voice download cache
+#  1. get the published tokenizer.bin + a reference streaming model folder (English, matching
+#     our moonshine-streaming-tiny/small base's 32,000-token vocab) from the moonshine-voice cache
 #  2. moonshine_voice.lora --export --graphs all  -> float ONNX graphs (frontend, encoder,
 #     adapter, cross_kv, decoder_kv) + streaming_config.json + tokenizer.bin
 #  3. quantize-streaming-model.sh -> .ort files
@@ -37,7 +37,7 @@ get = getattr(mv, "get_model_for_language", None)
 path = None
 for kw in ({"model_arch": arch}, {"arch": arch}, {}):
     try:
-        res = get("es", **kw)
+        res = get("en", **kw)
         path = res[0] if isinstance(res, (tuple, list)) else res
         break
     except TypeError:
@@ -48,7 +48,7 @@ EOF
 echo "   reference model: $REF"
 TOK="$REF/tokenizer.bin"
 [[ -f "$TOK" ]] || TOK=$(find "$(dirname "$REF")" -name tokenizer.bin | head -1)
-[[ -f "$TOK" ]] || { echo "!! tokenizer.bin not found; run: python -m moonshine_voice.download --stt --language es"; exit 1; }
+[[ -f "$TOK" ]] || { echo "!! tokenizer.bin not found; run: python -m moonshine_voice.download --stt --language en"; exit 1; }
 echo "   tokenizer: $TOK"
 
 echo "== 2. export float ONNX graphs"

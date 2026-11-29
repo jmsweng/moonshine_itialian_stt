@@ -90,8 +90,10 @@ class Augmenter:
         if kind == "babble":
             lo = max(lo, 8)
         snr = self.rng.uniform(lo, hi)
-        px = np.mean(x ** 2) + 1e-10
-        pn = np.mean(n ** 2) + 1e-10
+        px = float(np.mean(x ** 2)) + 1e-10
+        pn = float(np.mean(n ** 2))
+        if pn < 1e-8:
+            return x
         return (x + n * np.sqrt(px / (pn * 10 ** (snr / 10)))).astype(np.float32)
 
     def bandpass(self, x):

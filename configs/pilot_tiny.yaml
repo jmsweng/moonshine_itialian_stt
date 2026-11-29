@@ -28,8 +28,8 @@ train:
   lr: 1.0e-4                     # full fine-tune into a new language; official domain-FT default is 1e-5
   encoder_lr_scale: 0.5
   weight_decay: 0.01
-  warmup_steps: 1000
-  max_steps: 20000
+  warmup_steps: 350              # ~1.5 epochs (50 h / ~800 s batch ~= 220-240 steps/epoch)
+  max_steps: 4500                # ~19-20 epochs; avoids memorizing 50 h / synthetic voices
   min_lr_ratio: 0.05
   max_batch_seconds: 900         # audio seconds per batch (tune from env_report batch_sizing)
   max_batch_size: 128
@@ -38,9 +38,9 @@ train:
   source_weights:                # relative oversampling per epoch (1.0 = each clip once)
     mls: 0.7                     # restored punctuation/casing is imperfect
   augment: true
-  eval_every: 1000
+  eval_every: 300                # ~1.3 epochs
   eval_max_clips: 800
-  save_every: 1000
+  save_every: 600
   keep_last: 3
   num_workers: 10
   seed: 0

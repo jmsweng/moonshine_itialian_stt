@@ -26,6 +26,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import sys
 import time
@@ -40,6 +41,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from itstt import DIRS, log  # noqa: E402
 from itstt import manifest as mf  # noqa: E402
+from itstt.audio import resample  # noqa: E402
 from itstt.textnorm import normalize_for_wer  # noqa: E402
 from augment import Augmenter  # noqa: E402
 
@@ -72,6 +74,8 @@ class ClipDataset(torch.utils.data.Dataset):
         x, sr = sf.read(r["audio"], dtype="float32", always_2d=False)
         if x.ndim > 1:
             x = x.mean(axis=1)
+        if sr != SR:
+            x = resample(x, sr, SR)
         if self.aug is not None:
             x = self.aug(x, synthetic=r["kind"] == "synthetic")
         return x, self.labels[i], i
@@ -186,7 +190,9 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
 
     def score(R, H, tag):
         pairs = [(r, h) for r, h in zip(R, H) if r.strip()]
-        R2, H2 = [p[0] for p in pairs], [p[1] if p[1].strip() else "<empty>" for p in pairs]
+        if not pairs:
+            return
+        R2, H2 = [p[0] for p in pairs], [p[1] for p in pairs]
         res[f"wer{tag}"] = round(100 * jiwer.wer(R2, H2), 2)
         res[f"cer{tag}"] = round(100 * jiwer.cer(R2, H2), 2)
 
@@ -194,11 +200,15 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
     score([normalize_for_wer(r) for r in refs], [normalize_for_wer(h) for h in hyps], "")
     by_src = {}
     for r, h in zip(recs, hyps):
+        nr = normalize_for_wer(r["text"])
+        if not nr.strip():
+            continue
         by_src.setdefault(r["source"], ([], []))
-        by_src[r["source"]][0].append(normalize_for_wer(r["text"]))
-        by_src[r["source"]][1].append(normalize_for_wer(h) or "<empty>")
+        by_src[r["source"]][0].append(nr)
+        by_src[r["source"]][1].append(normalize_for_wer(h))
     for s, (R, H) in by_src.items():
-        res[f"wer:{s}"] = round(100 * jiwer.wer(R, H), 2)
+        if R:
+            res[f"wer:{s}"] = round(100 * jiwer.wer(R, H), 2)
     res["examples"] = [{"ref": refs[i], "hyp": hyps[i]} for i in range(0, len(recs), max(1, len(recs) // 6))][:6]
     model.train()
     return res, hyps
@@ -213,13 +223,21 @@ def lr_lambda(step, warmup, total, min_ratio):
     return min_ratio + (1 - min_ratio) * 0.5 * (1 + math.cos(math.pi * p))
 
 
-def save_ckpt(path, model, processor, opt, sched, step, epoch, best):
+def list_step_ckpts(run_dir):
+    paths = [p for p in glob.glob(os.path.join(run_dir, "step_*"))
+             if re.fullmatch(r"step_\d+", os.path.basename(p))]
+    return sorted(paths, key=lambda p: int(os.path.basename(p).split("_", 1)[1]))
+
+
+def save_ckpt(path, model, processor, opt, sched, step, epoch, best, batch_idx=0):
     tmp = path + ".tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     model.save_pretrained(tmp, safe_serialization=True)
     processor.save_pretrained(tmp)
     torch.save({"opt": opt.state_dict(), "sched": sched.state_dict(), "step": step, "epoch": epoch,
-                "best": best, "rng": random.getstate()}, os.path.join(tmp, "trainer_state.pt"))
+                "batch_idx": batch_idx, "best": best, "rng": random.getstate(),
+                "np_rng": np.random.get_state(), "torch_rng": torch.get_rng_state()},
+               os.path.join(tmp, "trainer_state.pt"))
     shutil.rmtree(path, ignore_errors=True)
     os.replace(tmp, path)
 
@@ -255,13 +273,13 @@ def main():
     from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration
 
     # resume?
-    ckpts = sorted(glob.glob(os.path.join(run_dir, "step_*")), key=lambda p: int(p.rsplit("_", 1)[1]))
+    ckpts = list_step_ckpts(run_dir)
     resume = None if args.fresh or not ckpts else ckpts[-1]
     src = resume or args.init_from or tc["base_model"]
     log(f"-- loading {src}")
     processor = AutoProcessor.from_pretrained(src if resume or args.init_from else tc["base_model"])
     model = MoonshineStreamingForConditionalGeneration.from_pretrained(
-        src, attn_implementation=tc.get("attn_implementation", "sdpa"), torch_dtype=torch.float32).to(device)
+        src, attn_implementation=tc.get("attn_implementation", "sdpa"), dtype=torch.float32).to(device)
     tok = processor.tokenizer
     if model.config.decoder_start_token_id is None:
         model.config.decoder_start_token_id = tok.bos_token_id
@@ -294,22 +312,46 @@ def main():
                                      num_workers=nw, worker_init_fn=worker_init if nw else None,
                                      pin_memory=device == "cuda", **({"prefetch_factor": 4} if nw else {}))
 
-    enc, rest = [], []
+    enc_decay, enc_nodecay, rest_decay, rest_nodecay = [], [], [], []
     for n, p in model.named_parameters():
-        (enc if ".encoder." in n or n.startswith("encoder.") or "model.encoder" in n else rest).append(p)
+        if not p.requires_grad:
+            continue
+        is_enc = ".encoder." in n or n.startswith("encoder.") or "model.encoder" in n
+        no_decay = p.ndim < 2 or n.endswith(".bias") or "norm" in n.lower()
+        if is_enc:
+            (enc_nodecay if no_decay else enc_decay).append(p)
+        else:
+            (rest_nodecay if no_decay else rest_decay).append(p)
+    enc_n = sum(p.numel() for p in enc_decay + enc_nodecay)
+    rest_n = sum(p.numel() for p in rest_decay + rest_nodecay)
+    log(f"   param groups: encoder {enc_n/1e6:.1f}M, rest {rest_n/1e6:.1f}M")
+    if enc_n == 0:
+        log("!! warning: 0 parameters matched encoder group; check named_parameters() prefix")
     lr = tc["lr"]
-    groups = [{"params": rest, "lr": lr}, {"params": enc, "lr": lr * tc.get("encoder_lr_scale", 1.0)}]
-    opt = torch.optim.AdamW(groups, lr=lr, betas=(0.9, 0.98), eps=1e-8, weight_decay=tc.get("weight_decay", 0.01))
+    enc_lr = lr * tc.get("encoder_lr_scale", 1.0)
+    wd = tc.get("weight_decay", 0.01)
+    groups = [g for g in (
+        {"params": rest_decay, "lr": lr, "weight_decay": wd},
+        {"params": rest_nodecay, "lr": lr, "weight_decay": 0.0},
+        {"params": enc_decay, "lr": enc_lr, "weight_decay": wd},
+        {"params": enc_nodecay, "lr": enc_lr, "weight_decay": 0.0},
+    ) if g["params"]]
+    opt = torch.optim.AdamW(groups, lr=lr, betas=(0.9, 0.98), eps=1e-8)
     total = tc["max_steps"]
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: lr_lambda(s, tc["warmup_steps"], total, tc.get("min_lr_ratio", 0.05)))
-    step, epoch, best = 0, 0, float("inf")
+    step, epoch, best, start_batch = 0, 0, float("inf"), 0
     if resume:
         st = torch.load(os.path.join(resume, "trainer_state.pt"), map_location="cpu", weights_only=False)
         opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"])
         step, epoch, best = st["step"], st["epoch"], st["best"]
+        start_batch = st.get("batch_idx", 0)
         random.setstate(st["rng"])
-        log(f"   resumed at step {step}, epoch {epoch}, best WER {best}")
+        if "np_rng" in st:
+            np.random.set_state(st["np_rng"])
+        if "torch_rng" in st:
+            torch.set_rng_state(st["torch_rng"])
+        log(f"   resumed at step {step}, epoch {epoch} (batch {start_batch}), best WER {best}")
 
     if step == 0 and valid_recs and not args.dry_run:
         res, _ = evaluate(model, processor, valid_recs, device, max_clips=min(300, tc["eval_max_clips"]))
@@ -321,7 +363,11 @@ def main():
     t0, seen_s, tokens, losses = time.time(), 0.0, 0, []
     while step < total:
         sampler.epoch = epoch
+        micro = 0
+        opt.zero_grad(set_to_none=True)
         for bi, batch in enumerate(dl):
+            if start_batch and bi < start_batch:
+                continue
             idx = batch.pop("idx")
             batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
             with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=device == "cuda"):
@@ -330,15 +376,23 @@ def main():
             if not torch.isfinite(loss):
                 log(f"!! non-finite loss at step {step}, skipping batch")
                 opt.zero_grad(set_to_none=True)
+                micro = 0
                 continue
             loss.backward()
             losses.append(out.loss.item())
             seen_s += sum(ds.recs[i]["duration"] for i in idx.tolist())
             tokens += int((batch["labels"] != -100).sum())
-            if (bi + 1) % accum:
+            micro += 1
+            if micro < accum:
                 continue
             gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            if not torch.isfinite(gn):
+                log(f"!! non-finite grad norm ({gn}) at step {step}, skipping step")
+                opt.zero_grad(set_to_none=True)
+                micro = 0
+                continue
             opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+            micro = 0
             step += 1
 
             if step % 50 == 0 or args.dry_run:
@@ -361,16 +415,17 @@ def main():
                 jlog(event="eval", step=step, **{k: v for k, v in res.items()})
                 if res["wer"] < best:
                     best = res["wer"]
-                    save_ckpt(os.path.join(run_dir, "best"), model, processor, opt, sched, step, epoch, best)
+                    save_ckpt(os.path.join(run_dir, "best"), model, processor, opt, sched, step, epoch, best, bi + 1)
                     log(f"   new best {best} -> {run_dir}/best")
 
             if step % tc["save_every"] == 0:
-                save_ckpt(os.path.join(run_dir, f"step_{step}"), model, processor, opt, sched, step, epoch, best)
-                old = sorted(glob.glob(os.path.join(run_dir, "step_*")), key=lambda p: int(p.rsplit("_", 1)[1]))
-                for p in old[:-tc.get("keep_last", 3)]:
+                save_ckpt(os.path.join(run_dir, f"step_{step}"), model, processor, opt, sched, step, epoch, best, bi + 1)
+                for p in list_step_ckpts(run_dir)[:-tc.get("keep_last", 3)]:
                     shutil.rmtree(p, ignore_errors=True)
             if step >= total:
                 break
+        start_batch = 0
+        opt.zero_grad(set_to_none=True)
         epoch += 1
         log(f"-- epoch {epoch} done (step {step})")
     save_ckpt(os.path.join(run_dir, "final"), model, processor, opt, sched, step, epoch, best)

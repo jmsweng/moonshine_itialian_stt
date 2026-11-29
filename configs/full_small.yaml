@@ -27,8 +27,8 @@ train:
   lr: 6.0e-5
   encoder_lr_scale: 0.5
   weight_decay: 0.01
-  warmup_steps: 2000
-  max_steps: 120000
+  warmup_steps: 1500             # ~0.5 epoch (~900 h / ~1050 s batch ~= 3000-3300 steps/epoch)
+  max_steps: 45000               # ~14-15 epochs (adjust from stats.json after building dataset)
   min_lr_ratio: 0.05
   max_batch_seconds: 1200
   max_batch_size: 128
@@ -37,9 +37,9 @@ train:
   source_weights:
     mls: 0.6
   augment: true
-  eval_every: 2500
+  eval_every: 1500
   eval_max_clips: 1500
-  save_every: 2500
+  save_every: 1500
   keep_last: 3
   num_workers: 12
   seed: 0

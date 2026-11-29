@@ -88,6 +88,7 @@ def main():
         recs = recs[:n] if n else recs
         valid += recs
         stats["valid"][name] = {"clips": len(recs), "hours": round(mf.hours(recs), 2)}
+    rng.shuffle(valid)  # mix sources so valid[:max_clips] is balanced across fleur/cv
     evals = {}
     for ename, mname in (dcfg.get("eval") or {}).items():
         recs, p = load_named(mname)
