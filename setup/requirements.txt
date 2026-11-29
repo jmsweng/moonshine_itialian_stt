@@ -1,0 +1,20 @@
+# torch/torchaudio are installed separately from the ROCm index (see 00_install.sh).
+# Moonshine Streaming needs a recent transformers (>= the release that added
+# MoonshineStreamingForConditionalGeneration). If import fails, install from git:
+#   pip install -U git+https://github.com/huggingface/transformers.git
+transformers>=4.57
+datasets>=3.0
+huggingface_hub>=0.30
+accelerate
+soundfile
+librosa
+scipy
+numpy
+jiwer
+num2words
+pyyaml
+tqdm
+requests
+openai            # client for any OpenAI-compatible LLM endpoint (llama.cpp, Ollama, vLLM, hosted)
+sounddevice       # only for tools/record_kiosk.py
+onnxruntime       # for the export load test on CPU

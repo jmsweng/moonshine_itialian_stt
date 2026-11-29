@@ -1,0 +1,9 @@
+# Data, caches and checkpoints (DATA_ROOT default)
+store/
+# Kiosk recordings made with tools/record_kiosk.py
+kiosk_eval/
+kiosk_noise/
+__pycache__/
+*.pyc
+*.log
+.env

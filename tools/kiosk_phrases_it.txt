@@ -1,0 +1,104 @@
+# Kiosk eval phrases (EVAL ONLY: 22_prepare_text.py removes these from all training text).
+# Read by real people through the kiosk mic with tools/record_kiosk.py.
+# Mix of scenarios, registers, numbers, names, short fragments.
+Buongiorno, posso aiutarla?
+Scusi, dov'è la stazione centrale?
+Vada sempre dritto e alla seconda a sinistra.
+È lontano da qui? Ci vuole circa un quarto d'ora a piedi.
+Quanto costa un biglietto per Firenze?
+Il treno per Napoli parte dal binario 9 alle 16:45.
+Il treno è in ritardo di venti minuti.
+A che ora chiude il museo?
+Il museo apre alle 9:30 e chiude alle 19.
+Vorrei prenotare un tavolo per quattro persone stasera alle 20:30.
+Avete un menù senza glutine?
+Sono allergico alle noci, c'è qualcosa che posso mangiare?
+Per me una margherita e una birra media, grazie.
+Il conto, per favore.
+Si può pagare con la carta?
+Sono 23,50 euro in tutto.
+Mi fa lo scontrino, per favore?
+Ho una prenotazione a nome Rossi.
+La colazione è inclusa nel prezzo?
+La camera è al terzo piano, numero 312.
+Il Wi-Fi non funziona, mi può dare la password?
+Posso lasciare le valigie qui fino alle cinque?
+A che ora devo lasciare la camera?
+Mi chiama un taxi, per favore?
+Quanto costa un taxi per l'aeroporto di Fiumicino?
+Mi porti in via Garibaldi 14, per favore.
+Ho mal di testa da due giorni.
+Ha qualcosa per il mal di gola?
+Prenda una compressa ogni otto ore, dopo i pasti.
+Mi serve la ricetta del medico per questo farmaco?
+Dov'è il pronto soccorso più vicino?
+Chiami un'ambulanza, presto!
+Mi hanno rubato il portafoglio sulla metro.
+Ho perso il passaporto, cosa devo fare?
+Dov'è la stazione dei carabinieri?
+Mi può aiutare? Mi sono perso.
+Parla inglese?
+Può ripetere più lentamente, per favore?
+Non ho capito, scusi.
+Come si dice "receipt" in italiano?
+Grazie mille, è stato gentilissimo.
+Di niente, buona giornata!
+Da dove viene?
+Sono di Milano, ma vivo a Bologna da dieci anni.
+È la prima volta che viene in Italia?
+Che bel tempo oggi!
+Domani dovrebbe piovere, porti l'ombrello.
+Questa maglietta c'è anche in taglia media?
+Posso provarla?
+Avete altri colori?
+Mi fa uno sconto se ne prendo due?
+Questo lo posso cambiare se non va bene?
+Dove si comprano i biglietti dell'autobus?
+In tabaccheria o all'edicola.
+Il biglietto va convalidato prima di salire.
+Quale autobus va al Colosseo?
+Prenda il 75 e scenda alla quarta fermata.
+Ogni quanto passa la metro?
+Oggi c'è sciopero dei mezzi fino alle 17.
+Il volo AZ 610 è stato cancellato.
+Il check-in chiude quaranta minuti prima della partenza.
+Dove posso ritirare i bagagli?
+C'è un bancomat qui vicino?
+Vorrei cambiare cento dollari in euro.
+Il mio numero è 347 812 5590.
+Mi può scrivere l'indirizzo su un foglio?
+Ci vediamo in piazza Navona alle sei e mezza.
+Il negozio è chiuso la domenica pomeriggio.
+Siamo aperti dal lunedì al sabato, dalle 8 alle 20.
+Un caffè e un cornetto, per favore.
+Lo vuole macchiato?
+Sì, grazie. Quant'è?
+Un euro e venti.
+Allora, guardi, deve girare a destra dopo il semaforo.
+Cioè, praticamente è dietro la chiesa.
+Ecco, è proprio lì, vede quel palazzo giallo?
+No, non è questa la fermata, è la prossima.
+Mi scusi, questo posto è libero?
+Può fare una foto a noi due?
+Quanto dura la visita guidata?
+Circa un'ora e mezza, ed è anche in inglese.
+Il biglietto ridotto è per i ragazzi sotto i diciotto anni.
+C'è una farmacia di turno aperta stanotte?
+Mia figlia ha la febbre a trentotto e mezzo.
+Ho bisogno di un medico che parli inglese.
+Il ristorante consiglia la carbonara e il tiramisù.
+Il servizio è incluso?
+Vorrei una bottiglia d'acqua naturale.
+Frizzante o naturale?
+Dove si trova il bagno?
+In fondo a destra, accanto alle scale.
+Mi dispiace, abbiamo finito le camere doppie.
+Le posso offrire una singola per stanotte.
+Va bene, la prendo.
+Sì.
+No, grazie.
+Aspetti un attimo.
+Perfetto, a domani!
+Il traghetto per Capri parte ogni due ore dal molo Beverello.
+Giulia e Marco arrivano a Venezia il 12 agosto.
+Il signor Tanaka ha prenotato due notti.
