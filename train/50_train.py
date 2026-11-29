@@ -54,9 +54,10 @@ class ClipDataset(torch.utils.data.Dataset):
     def __init__(self, recs, tok, max_tokens, augmenter=None):
         self.recs, self.tok, self.aug = recs, tok, augmenter
         self.eos = tok.eos_token_id
+        from tqdm import tqdm
         self.labels = []
         keep = []
-        for r in recs:
+        for r in tqdm(recs, desc="tokenizing", unit="clip", leave=False, disable=len(recs) < 5000):
             ids = tok(r["text"], add_special_tokens=False).input_ids + [self.eos]
             if len(ids) <= max_tokens:
                 keep.append(r)

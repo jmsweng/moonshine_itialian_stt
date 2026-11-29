@@ -46,10 +46,11 @@ def main():
     args = ap.parse_args()
     import jiwer
     import soundfile as sf
+    from tqdm import tqdm
     run = transcribe_fn(args.model_dir, args.size)
     recs = mf.read_all(args.manifest)[: args.n]
     refs, hyps, audio_s, comp_s = [], [], 0.0, 0.0
-    for r in recs:
+    for r in tqdm(recs, desc="transcribe", unit="clip"):
         x, _ = sf.read(r["audio"], dtype="float32")
         t = time.time()
         h = run(x)
