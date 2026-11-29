@@ -296,6 +296,11 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cpu":
         log("!! no GPU: training on CPU (only sensible with --dry-run)")
+    elif torch.version.hip and not tc.get("cudnn_enabled", False):
+        # MIOpen's bf16 Conv1d backward solver crashes (hipErrorLaunchFailure) on gfx1201;
+        # Moonshine only has tiny frontend Conv1ds, so PyTorch's native HIP GEMM conv path is fast & stable.
+        torch.backends.cudnn.enabled = False
+        log("   ROCm detected: disabled MIOpen (torch.backends.cudnn.enabled=False) for conv stability")
 
     from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration
 
