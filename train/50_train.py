@@ -168,11 +168,13 @@ class Collator:
 @torch.no_grad()
 def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, desc="valid"):
     import jiwer
+    from tqdm import tqdm
     model.eval()
     recs = recs[:max_clips] if max_clips else recs
     order = sorted(range(len(recs)), key=lambda i: recs[i]["duration"])
     hyps = [None] * len(recs)
     batch = []
+    pbar = tqdm(total=len(recs), desc=f"eval {desc}", unit="clip", leave=False)
 
     def flush(b):
         audio = []
@@ -189,6 +191,7 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
             gen = model.generate(**f, max_new_tokens=max_new, do_sample=False, num_beams=1)
         for i, t in zip(b, processor.batch_decode(gen, skip_special_tokens=True)):
             hyps[i] = t.strip()
+        pbar.update(len(b))
 
     longest = 0.0
     for i in order:
@@ -200,6 +203,7 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
         longest = max(longest, d)
     if batch:
         flush(batch)
+    pbar.close()
 
     refs = [r["text"] for r in recs]
     res = {"n": len(recs)}
