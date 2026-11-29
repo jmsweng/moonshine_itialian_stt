@@ -132,9 +132,21 @@ class BucketBatchSampler:
         return len(self._batches())
 
 
+def _pad_to_frame(feats, frame_len=80):
+    """Right-pad input_values (and attention_mask) to a multiple of Moonshine's frame_len (80)."""
+    rem = feats["input_values"].shape[-1] % frame_len
+    if rem:
+        pad = frame_len - rem
+        feats["input_values"] = torch.nn.functional.pad(feats["input_values"], (0, pad))
+        if "attention_mask" in feats and feats["attention_mask"] is not None:
+            feats["attention_mask"] = torch.nn.functional.pad(feats["attention_mask"], (0, pad))
+    return feats
+
+
 class Collator:
-    def __init__(self, feature_extractor):
+    def __init__(self, feature_extractor, frame_len=80):
         self.fe = feature_extractor
+        self.frame_len = frame_len
 
     def __call__(self, items):
         audio = [a for a, _, _ in items]
@@ -145,6 +157,7 @@ class Collator:
         for j, (_, l, _) in enumerate(items):
             labels[j, :len(l)] = torch.tensor(l, dtype=torch.long)
         out = {k: v for k, v in feats.items() if k in ("input_values", "attention_mask")}
+        out = _pad_to_frame(out, self.frame_len)
         out["labels"] = labels.contiguous()
         out["idx"] = torch.tensor([i for _, _, i in items])
         return out
@@ -167,7 +180,10 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
             x, _ = sf.read(recs[i]["audio"], dtype="float32", always_2d=False)
             audio.append(x if x.ndim == 1 else x.mean(axis=1))
         f = processor(audio, sampling_rate=SR, return_tensors="pt", padding=True, return_attention_mask=True)
-        f = {k: v.to(device) for k, v in f.items() if k in ("input_values", "attention_mask")}
+        f = {k: v for k, v in f.items() if k in ("input_values", "attention_mask")}
+        frame_len = getattr(getattr(model.config, "encoder_config", None), "frame_len", 80)
+        f = _pad_to_frame(f, frame_len)
+        f = {k: v.to(device) for k, v in f.items()}
         max_new = min(250, int(max(recs[i]["duration"] for i in b) * 12) + 10)
         with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=device == "cuda"):
             gen = model.generate(**f, max_new_tokens=max_new, do_sample=False, num_beams=1)
@@ -307,8 +323,10 @@ def main():
     ds = ClipDataset(train_recs, tok, tc.get("max_label_tokens", 200), aug)
     sampler = BucketBatchSampler(ds.recs, tc["max_batch_seconds"], tc["max_batch_size"],
                                  tc.get("source_weights"), seed)
+    frame_len = getattr(getattr(model.config, "encoder_config", None), "frame_len", 80)
     nw = tc.get("num_workers", 8)
-    dl = torch.utils.data.DataLoader(ds, batch_sampler=sampler, collate_fn=Collator(processor.feature_extractor),
+    dl = torch.utils.data.DataLoader(ds, batch_sampler=sampler,
+                                     collate_fn=Collator(processor.feature_extractor, frame_len=frame_len),
                                      num_workers=nw, worker_init_fn=worker_init if nw else None,
                                      pin_memory=device == "cuda", **({"prefetch_factor": 4} if nw else {}))
 
