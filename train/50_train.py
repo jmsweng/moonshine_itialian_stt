@@ -239,6 +239,17 @@ def lr_lambda(step, warmup, total, min_ratio):
     return min_ratio + (1 - min_ratio) * 0.5 * (1 + math.cos(math.pi * p))
 
 
+def _fmt_eta(sec):
+    sec = max(0, int(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}h{m:02d}m"
+    if m:
+        return f"{m}m{s:02d}s"
+    return f"{s}s"
+
+
 def list_step_ckpts(run_dir):
     paths = [p for p in glob.glob(os.path.join(run_dir, "step_*"))
              if re.fullmatch(r"step_\d+", os.path.basename(p))]
@@ -378,7 +389,8 @@ def main():
 
     model.train()
     accum = tc.get("grad_accum", 1)
-    t0, seen_s, tokens, losses = time.time(), 0.0, 0, []
+    run_t0, start_step = time.time(), step
+    t0, seen_s, tokens, losses = run_t0, 0.0, 0, []
     while step < total:
         sampler.epoch = epoch
         micro = 0
@@ -414,10 +426,14 @@ def main():
             step += 1
 
             if step % 50 == 0 or args.dry_run:
-                dt = time.time() - t0
-                msg = dict(step=step, epoch=epoch, loss=round(float(np.mean(losses)), 4),
+                now = time.time()
+                dt = now - t0
+                done_steps = max(1, step - start_step)
+                eta_s = (now - run_t0) / done_steps * (total - step)
+                msg = dict(step=step, total=total, epoch=epoch, loss=round(float(np.mean(losses)), 4),
                            lr=f"{sched.get_last_lr()[0]:.2e}", grad_norm=round(float(gn), 3),
-                           audio_h_per_h=round(seen_s / dt, 1), tok_s=int(tokens / dt))
+                           audio_h_per_h=round(seen_s / dt, 1), tok_s=int(tokens / dt),
+                           eta=_fmt_eta(eta_s))
                 if device == "cuda":
                     msg["mem_GB"] = round(torch.cuda.max_memory_allocated() / 2**30, 1)
                 log("  ", msg)
