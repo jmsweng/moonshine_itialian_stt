@@ -102,6 +102,7 @@ def main():
     ap.add_argument("--per-scenario", type=int, default=3000)
     ap.add_argument("--batch", type=int, default=30, help="sentences requested per call")
     ap.add_argument("--concurrency", type=int, default=16, help="parallel LLM requests")
+    ap.add_argument("--thinking", action="store_true", help="keep reasoning/thinking mode on (much slower)")
     ap.add_argument("--model", default=os.environ.get("LLM_MODEL", "qwen3:32b"))
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--scenarios", nargs="*", default=list(SCENARIOS))
@@ -156,9 +157,10 @@ def main():
                 if sc is None:
                     return
                 try:
+                    extra = {} if args.thinking else {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
                     resp = cl.chat.completions.create(
                         model=args.model, temperature=args.temperature,
-                        messages=[{"role": "user", "content": PROMPT.format(**meta)}])
+                        messages=[{"role": "user", "content": PROMPT.format(**meta)}], **extra)
                     txt = resp.choices[0].message.content or ""
                     txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S)  # reasoning models
                 except Exception as e:
