@@ -231,6 +231,8 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
         if R:
             res[f"wer:{s}"] = round(100 * jiwer.wer(R, H), 2)
     res["examples"] = [{"ref": refs[i], "hyp": hyps[i]} for i in range(0, len(recs), max(1, len(recs) // 6))][:6]
+    if device == "cuda":
+        torch.cuda.empty_cache()
     model.train()
     return res, hyps
 
