@@ -24,22 +24,23 @@ dataset:
 train:
   base_model: moonshine-ai/moonshine-streaming-small
   attn_implementation: sdpa
+  math_sdp: true                 # bypasses AOTriton flash/mem_efficient hipErrorIllegalAddress on gfx1201
   lr: 6.0e-5
   encoder_lr_scale: 0.5
   weight_decay: 0.01
-  warmup_steps: 1500             # ~0.5 epoch (~900 h / ~1050 s batch ~= 3000-3300 steps/epoch)
-  max_steps: 45000               # ~14-15 epochs (adjust from stats.json after building dataset)
+  warmup_steps: 1200             # ~0.5 epoch (~696 eff h / ~1000 s eff batch ~= 2500 steps/epoch)
+  max_steps: 35000               # ~14 epochs
   min_lr_ratio: 0.05
-  max_batch_seconds: 950         # ~20 GB peak VRAM (leaves safe headroom for 20 s buckets on 32 GB R9700)
-  max_batch_size: 128
-  grad_accum: 1
+  max_batch_seconds: 600         # paired with grad_accum: 2 -> ~1000 s eff batch, safe VRAM with math_sdp
+  max_batch_size: 96
+  grad_accum: 2
   max_label_tokens: 200
   source_weights:
     mls: 0.6
   augment: true
-  eval_every: 1500
+  eval_every: 1250
   eval_max_clips: 1500
-  save_every: 1500
+  save_every: 1250
   keep_last: 3
   num_workers: 12
   seed: 0

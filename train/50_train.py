@@ -306,6 +306,11 @@ def main():
         # Moonshine only has tiny frontend Conv1ds, so PyTorch's native HIP GEMM conv path is fast & stable.
         torch.backends.cudnn.enabled = False
         log("   ROCm detected: disabled MIOpen (torch.backends.cudnn.enabled=False) for conv stability")
+    if device == "cuda" and tc.get("math_sdp", False):
+        torch.backends.cuda.enable_flash_sdp(False)
+        torch.backends.cuda.enable_mem_efficient_sdp(False)
+        torch.backends.cuda.enable_math_sdp(True)
+        log("   SDPA: forced math backend (flash/mem_efficient disabled for gfx1201 stability)")
 
     from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration
 
