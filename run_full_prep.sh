@@ -42,11 +42,12 @@ if run 3; then
   python text/22_prepare_text.py
 fi
 
-# --- 4. Synthetic speech (Piper + Kokoro, resumable)
+# --- 4. Synthetic speech (Piper on all CPU cores + Kokoro on GPU, resumable)
 if run 4; then
   if [[ "$SYNTH_HOURS" != "0" ]]; then
     echo "== [4/5] Synthesizing ~${SYNTH_HOURS} h (Piper + Kokoro)"
-    python synth/30_synthesize.py --engines piper kokoro --hours "$SYNTH_HOURS" --weights 0.4 0.6
+    python synth/30_synthesize.py --engines piper kokoro --hours "$SYNTH_HOURS" --weights 0.4 0.6 \
+      --kokoro-device "${KOKORO_DEVICE:-cuda}"
   else
     echo "== [4/5] SYNTH_HOURS=0: skipping extra synthesis"
   fi

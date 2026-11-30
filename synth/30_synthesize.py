@@ -126,7 +126,7 @@ class Kokoro:
         chunks = [a for _, _, a in self.pipe(text, voice=self.virtual[speaker], speed=speed, split_pattern=None)]
         if not chunks:
             raise RuntimeError("kokoro produced no audio")
-        x = torch.cat([torch.as_tensor(c).flatten() for c in chunks]).numpy()
+        x = torch.cat([torch.as_tensor(c).detach().cpu().flatten() for c in chunks]).numpy()
         return resample(x, 24000, SR), {"speed": round(speed, 3)}
 
 
