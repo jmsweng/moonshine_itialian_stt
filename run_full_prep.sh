@@ -2,9 +2,9 @@
 # Prepare the full dataset for configs/full_small.yaml (resumable; stops after building manifests).
 #
 # Usage:
-#   bash run_full_prep.sh                 # run all prep steps (1..5)
-#   SYNTH_HOURS=0 bash run_full_prep.sh   # skip extra TTS synthesis (keep existing 22 h)
-#   bash run_full_prep.sh 1               # run a single step (1..5)
+#   bash run_full_prep.sh                              # run all prep steps (1..5)
+#   KOKORO_HOURS=0 PIPER_HOURS=0 bash run_full_prep.sh # skip extra TTS synthesis
+#   bash run_full_prep.sh 1                            # run a single step (1..5)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; cd "$HERE"
 source config.env
