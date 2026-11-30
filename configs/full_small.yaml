@@ -30,7 +30,7 @@ train:
   warmup_steps: 1500             # ~0.5 epoch (~900 h / ~1050 s batch ~= 3000-3300 steps/epoch)
   max_steps: 45000               # ~14-15 epochs (adjust from stats.json after building dataset)
   min_lr_ratio: 0.05
-  max_batch_seconds: 1200
+  max_batch_seconds: 950         # ~20 GB peak VRAM (leaves safe headroom for 20 s buckets on 32 GB R9700)
   max_batch_size: 128
   grad_accum: 1
   max_label_tokens: 200
