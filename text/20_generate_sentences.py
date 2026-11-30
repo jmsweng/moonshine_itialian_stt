@@ -18,8 +18,10 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from itstt import DIRS, ensure_dirs, log  # noqa: E402
@@ -98,7 +100,8 @@ def parse(txt):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--per-scenario", type=int, default=3000)
-    ap.add_argument("--batch", type=int, default=25, help="sentences requested per call")
+    ap.add_argument("--batch", type=int, default=30, help="sentences requested per call")
+    ap.add_argument("--concurrency", type=int, default=16, help="parallel LLM requests")
     ap.add_argument("--model", default=os.environ.get("LLM_MODEL", "qwen3:32b"))
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--scenarios", nargs="*", default=list(SCENARIOS))
@@ -109,19 +112,49 @@ def main():
     seen, counts = set(), Counter()
     if os.path.exists(out_path):
         for line in open(out_path, encoding="utf-8"):
-            r = json.loads(line)
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # tolerate truncated last line from Ctrl-C
             seen.add(dedupe_key(r["text"]))
             counts[r["scenario"]] += 1
     log("existing:", dict(counts))
     cl = client()
-    rng = random.Random()
+    lock = threading.Lock()
+    stale = Counter()
+    inflight = Counter()
+    scenarios = list(args.scenarios)
+    target_total = len(scenarios) * args.per_scenario
+    done_init = sum(min(counts[sc], args.per_scenario) for sc in scenarios)
+
+    from tqdm import tqdm
+    pbar = tqdm(total=target_total, initial=done_init, desc="llm_sentences", unit="sent")
+
+    def pick_job(rng):
+        with lock:
+            cands = [sc for sc in scenarios
+                     if counts[sc] + inflight[sc] * (args.batch // 2) < args.per_scenario and stale[sc] < 20]
+            if not cands:
+                cands = [sc for sc in scenarios if counts[sc] < args.per_scenario and stale[sc] < 20]
+            if not cands:
+                return None, None
+            sc = min(cands, key=lambda s: (counts[s] + inflight[s] * args.batch, rng.random()))
+            inflight[sc] += 1
+            meta = dict(scenario=SCENARIOS[sc], register=rng.choice(REGISTERS), form=rng.choice(FORMS),
+                        role=rng.choice(ROLES), place=rng.choice(PLACES),
+                        names=", ".join(rng.sample(NAMES, 3)), n=args.batch)
+            return sc, meta
+
     with open(out_path, "a", encoding="utf-8") as f:
-        for sc in args.scenarios:
-            stale = 0
-            while counts[sc] < args.per_scenario and stale < 20:
-                meta = dict(scenario=SCENARIOS[sc], register=rng.choice(REGISTERS), form=rng.choice(FORMS),
-                            role=rng.choice(ROLES), place=rng.choice(PLACES),
-                            names=", ".join(rng.sample(NAMES, 3)), n=args.batch)
+        def worker(wid):
+            rng = random.Random(wid * 10007 + int(time.time() * 1000) % 100000)
+            while True:
+                sc, meta = pick_job(rng)
+                if sc is None:
+                    return
                 try:
                     resp = cl.chat.completions.create(
                         model=args.model, temperature=args.temperature,
@@ -129,23 +162,36 @@ def main():
                     txt = resp.choices[0].message.content or ""
                     txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S)  # reasoning models
                 except Exception as e:
+                    with lock:
+                        inflight[sc] -= 1
                     log("LLM error:", e)
                     time.sleep(5)
                     continue
-                new = 0
-                for s in parse(txt):
-                    s = normalize_label(s)
-                    k = dedupe_key(s)
-                    if not is_clean(s) or k in seen:
-                        continue
-                    seen.add(k)
-                    f.write(json.dumps({"text": s, "scenario": sc, "register": meta["register"],
-                                        "form": meta["form"], "role": meta["role"]}, ensure_ascii=False) + "\n")
-                    new += 1
-                f.flush()
-                counts[sc] += new
-                stale = stale + 1 if new < 3 else 0
-                log(f"{sc}: {counts[sc]}/{args.per_scenario} (+{new})")
+                parsed = parse(txt)
+                with lock:
+                    inflight[sc] -= 1
+                    new = 0
+                    before = min(counts[sc], args.per_scenario)
+                    for s in parsed:
+                        s = normalize_label(s)
+                        k = dedupe_key(s)
+                        if not is_clean(s) or k in seen:
+                            continue
+                        seen.add(k)
+                        f.write(json.dumps({"text": s, "scenario": sc, "register": meta["register"],
+                                            "form": meta["form"], "role": meta["role"]}, ensure_ascii=False) + "\n")
+                        new += 1
+                    f.flush()
+                    counts[sc] += new
+                    after = min(counts[sc], args.per_scenario)
+                    if after > before:
+                        pbar.update(after - before)
+                    stale[sc] = stale[sc] + 1 if new < 3 else 0
+
+        nw = max(1, args.concurrency)
+        with ThreadPoolExecutor(max_workers=nw) as ex:
+            list(ex.map(worker, range(nw)))
+    pbar.close()
     log("done:", dict(counts))
 
 
