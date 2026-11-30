@@ -94,6 +94,9 @@ class Kokoro:
     def __init__(self, n_virtual=60, seed=1234, device="cpu"):
         import torch
         from kokoro import KPipeline
+        if device != "cpu" and torch.version.hip:
+            # Avoid MIOpen RNN HIPRTC JIT-compile failures on gfx1201
+            torch.backends.cudnn.enabled = False
         torch.set_num_threads(2)
         self.pipe = KPipeline(lang_code="i", repo_id="hexgrad/Kokoro-82M", device=device)
         load = lambda n: self.pipe.load_voice(n).float().cpu()  # noqa: E731
