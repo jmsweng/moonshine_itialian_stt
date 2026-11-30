@@ -10,9 +10,9 @@ dataset:
     cv: null                     # null = all available
     voxpopuli: null
     mls: null
-    tts_piper: 80
-    tts_kokoro: 120
-    tts_xtts: 120
+    tts_piper: 80                # skipped extra CPU synthesis; uses ~10+ h already rendered from pilot
+    tts_kokoro: 120              # generated on GPU (62 virtual voices)
+    tts_xtts: 120                # skipped if not synthesized
   valid:
     fleurs_dev: null
     cv_dev: 2000

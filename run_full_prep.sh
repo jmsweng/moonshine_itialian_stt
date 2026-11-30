@@ -13,7 +13,10 @@ unset HIP_VISIBLE_DEVICES
 
 CFG=configs/full_small.yaml
 STEP="${1:-all}"
-SYNTH_HOURS="${SYNTH_HOURS:-180}"
+SYNTH_HOURS="${SYNTH_HOURS:-120}"
+# Piper is CPU-only (we keep the ~10+ h already rendered from the pilot); run Kokoro on GPU by default.
+# Override with SYNTH_ENGINES="piper kokoro" to render more Piper clips too.
+SYNTH_ENGINES="${SYNTH_ENGINES:-kokoro}"
 run() { [[ "$STEP" == all || "$STEP" == "$1" ]]; }
 
 echo "== Disk space on DATA_ROOT ($DATA_ROOT):"
@@ -42,11 +45,12 @@ if run 3; then
   python text/22_prepare_text.py
 fi
 
-# --- 4. Synthetic speech (Piper on all CPU cores + Kokoro on GPU, resumable)
+# --- 4. Synthetic speech (Kokoro on GPU by default; skipping extra CPU-only Piper clips)
 if run 4; then
   if [[ "$SYNTH_HOURS" != "0" ]]; then
-    echo "== [4/5] Synthesizing ~${SYNTH_HOURS} h (Piper + Kokoro)"
-    python synth/30_synthesize.py --engines piper kokoro --hours "$SYNTH_HOURS" --weights 0.4 0.6 \
+    echo "== [4/5] Synthesizing ~${SYNTH_HOURS} h ($SYNTH_ENGINES)"
+    # shellcheck disable=SC2086
+    python synth/30_synthesize.py --engines $SYNTH_ENGINES --hours "$SYNTH_HOURS" \
       --kokoro-device "${KOKORO_DEVICE:-cuda}"
   else
     echo "== [4/5] SYNTH_HOURS=0: skipping extra synthesis"
