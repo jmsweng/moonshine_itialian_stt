@@ -104,7 +104,8 @@ def main():
     ap.add_argument("--concurrency", type=int, default=16, help="parallel LLM requests")
     ap.add_argument("--thinking", action="store_true", help="keep reasoning/thinking mode on (much slower)")
     ap.add_argument("--model", default=os.environ.get("LLM_MODEL", "qwen3:32b"))
-    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--temperature", type=float, default=0.8)
+    ap.add_argument("--top-p", type=float, default=0.85)
     ap.add_argument("--scenarios", nargs="*", default=list(SCENARIOS))
     args = ap.parse_args()
     ensure_dirs()
@@ -157,9 +158,11 @@ def main():
                 if sc is None:
                     return
                 try:
-                    extra = {} if args.thinking else {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+                    extra = {} if args.thinking else {
+                        "extra_body": {"chat_template_kwargs": {"enable_thinking": False}, "top_k": 20}
+                    }
                     resp = cl.chat.completions.create(
-                        model=args.model, temperature=args.temperature,
+                        model=args.model, temperature=args.temperature, top_p=args.top_p,
                         messages=[{"role": "user", "content": PROMPT.format(**meta)}], **extra)
                     txt = resp.choices[0].message.content or ""
                     txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.S)  # reasoning models
