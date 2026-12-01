@@ -96,7 +96,7 @@ class BucketBatchSampler:
 
     def __init__(self, recs, max_seconds, max_size, weights=None, seed=0, shuffle=True):
         self.recs, self.max_s, self.max_n = recs, max_seconds, max_size
-        self.w, self.seed, self.shuffle, self.epoch = weights or {}, seed, shuffle, 0
+        self.w, self.seed, self.shuffle, self.epoch, self.start_batch = weights or {}, seed, shuffle, 0, 0
 
     def _batches(self):
         rng = random.Random(self.seed + self.epoch)
@@ -127,10 +127,10 @@ class BucketBatchSampler:
         return batches
 
     def __iter__(self):
-        yield from self._batches()
+        yield from self._batches()[self.start_batch:]
 
     def __len__(self):
-        return len(self._batches())
+        return max(0, len(self._batches()) - self.start_batch)
 
 
 def _pad_to_frame(feats, frame_len=80):
@@ -410,11 +410,10 @@ def main():
     t0, seen_s, tokens, losses = run_t0, 0.0, 0, []
     while step < total:
         sampler.epoch = epoch
+        sampler.start_batch = start_batch
         micro = 0
         opt.zero_grad(set_to_none=True)
-        for bi, batch in enumerate(dl):
-            if start_batch and bi < start_batch:
-                continue
+        for bi, batch in enumerate(dl, start=start_batch):
             idx = batch.pop("idx")
             batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
             with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=device == "cuda"):

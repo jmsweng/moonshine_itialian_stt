@@ -40,7 +40,7 @@ train:
   augment: true
   eval_every: 1250
   eval_max_clips: 1500
-  save_every: 1250
+  save_every: 500
   keep_last: 3
   num_workers: 12
   seed: 0
