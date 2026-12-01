@@ -22,9 +22,11 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 os.environ.setdefault("TORCH_BLAS_PREFER_HIPBLASLT", "0")
 
@@ -121,7 +123,7 @@ def main():
     ap.add_argument("--teacher", default="openai/whisper-large-v3-turbo",
                     help="Whisper teacher model ID")
     ap.add_argument("--target-hours", type=float, default=1000.0)
-    ap.add_argument("--batch-size", type=int, default=24)
+    ap.add_argument("--batch-size", type=int, default=96)
     ap.add_argument("--max-cer", type=float, default=0.45,
                     help="max CER between Whisper and YouTube caption (filters hallucinations/non-Italian)")
     ap.add_argument("--max-shards", type=int, default=0, help="optional cap on shards per run (0 = unlimited)")
@@ -148,59 +150,84 @@ def main():
     log(f"-- listing shards in {args.repo} for {args.subsets}")
     api = HfApi()
     all_files = set(api.list_repo_files(args.repo, repo_type="dataset"))
-    shards = []
+    todo_shards = []
     for sub in args.subsets:
         pref = f"data/{sub}/audio/"
         tars = sorted(f for f in all_files if f.startswith(pref) and f.endswith(".tar.gz"))
         for tf in tars:
             sid = os.path.basename(tf)[:-7]
             txt_f = f"data/{sub}/text/{sid}.json"
-            if txt_f in all_files:
-                shards.append((sub, sid, tf, txt_f))
-    log(f"   found {len(shards)} shards across {args.subsets}")
+            marker = os.path.join(done_dir, f"{sub}_{sid}.done")
+            if txt_f in all_files and not os.path.exists(marker):
+                todo_shards.append((sub, sid, tf, txt_f, marker))
+    if args.max_shards:
+        todo_shards = todo_shards[:args.max_shards]
+    log(f"   {len(todo_shards)} remaining shards across {args.subsets}")
+    if not todo_shards:
+        log("no remaining shards; nothing to do")
+        return
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     processor, model, dtype = load_teacher(args.teacher, device)
 
-    shards_run = 0
-    kept_run, dropped_cer, dropped_filt = 0, 0, 0
-    with mf.Writer(manifest_path) as writer:
-        for sub, sid, tar_remote, txt_remote in shards:
-            if total_s >= args.target_hours * 3600:
-                break
-            if args.max_shards and shards_run >= args.max_shards:
-                break
-            marker = os.path.join(done_dir, f"{sub}_{sid}.done")
-            if os.path.exists(marker):
-                continue
+    def download_shard(tar_remote, txt_remote):
+        tmp = tempfile.mkdtemp(prefix="yodas_")
+        try:
+            txt_local = hf_hub_download(args.repo, txt_remote, repo_type="dataset", local_dir=tmp)
+            tar_local = hf_hub_download(args.repo, tar_remote, repo_type="dataset", local_dir=tmp)
+            return tmp, tar_local, txt_local
+        except Exception:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
 
-            log(f"-- shard {sub}/{sid}  (total so far: {total_s/3600:.1f}/{args.target_hours:.1f} h)")
-            with tempfile.TemporaryDirectory(prefix="yodas_") as tmp:
+    kept_run, dropped_cer, dropped_filt = 0, 0, 0
+    buf_limit = 4 * args.batch_size
+    prefetched = None
+
+    with mf.Writer(manifest_path) as writer, \
+            ThreadPoolExecutor(max_workers=1) as dl_pool, \
+            ThreadPoolExecutor(max_workers=4) as flac_pool:
+        try:
+            prefetched = dl_pool.submit(download_shard, todo_shards[0][2], todo_shards[0][3])
+            for idx, (sub, sid, tar_remote, txt_remote, marker) in enumerate(todo_shards):
+                if total_s >= args.target_hours * 3600:
+                    break
+                log(f"-- shard {sub}/{sid}  (total so far: {total_s/3600:.1f}/{args.target_hours:.1f} h)")
                 try:
-                    txt_local = hf_hub_download(args.repo, txt_remote, repo_type="dataset", local_dir=tmp)
-                    tar_local = hf_hub_download(args.repo, tar_remote, repo_type="dataset", local_dir=tmp)
+                    tmp, tar_local, txt_local = prefetched.result()
                 except Exception as e:
                     log(f"!! download failed for {sub}/{sid}: {e}")
+                    prefetched = (dl_pool.submit(download_shard, todo_shards[idx + 1][2], todo_shards[idx + 1][3])
+                                  if idx + 1 < len(todo_shards) and total_s < args.target_hours * 3600 else None)
                     continue
 
-                meta_list = json.load(open(txt_local, encoding="utf-8"))
-                by_aid = {item["audio_id"]: item["text"] for item in meta_list}
+                prefetched = (dl_pool.submit(download_shard, todo_shards[idx + 1][2], todo_shards[idx + 1][3])
+                              if idx + 1 < len(todo_shards) and total_s < args.target_hours * 3600 else None)
 
-                pending = []  # (utt_id, audio_id, yt_text, audio_np, dur)
+                prev_writes = []  # [(future, rec)] overlapped with next GPU transcribe
 
-                def flush_pending():
+                def drain_writes():
+                    for fut, rec in prev_writes:
+                        fut.result()
+                        writer.write(rec)
+                    prev_writes.clear()
+
+                def flush_chunk(chunk):
                     nonlocal total_s, kept_run, dropped_cer, dropped_filt
-                    if not pending:
+                    if not chunk:
                         return
-                    audios = [p[3] for p in pending]
+                    audios = [p[3] for p in chunk]
                     try:
                         hyps = transcribe_batch(audios, processor, model, device, dtype)
                     except torch.OutOfMemoryError:
                         torch.cuda.empty_cache()
                         hyps = []
-                        for a in audios:
-                            hyps.extend(transcribe_batch([a], processor, model, device, dtype))
-                    for (uid, aid, yt, x, dur), hyp in zip(pending, hyps):
+                        for k in range(0, len(audios), 24):
+                            hyps.extend(transcribe_batch(audios[k:k + 24], processor, model, device, dtype))
+
+                    drain_writes()
+
+                    for (uid, aid, yt, x, dur), hyp in zip(chunk, hyps):
                         hyp = normalize_label(hyp)
                         if not is_clean(hyp, max_words=45, min_words=2):
                             dropped_filt += 1
@@ -225,58 +252,86 @@ def main():
                             continue
                         safe = re.sub(r"[^A-Za-z0-9_\-]", "_", uid)
                         out_flac = os.path.join(DIRS["audio"], "yodas_it", sub, sid, safe + ".flac")
-                        write_flac(out_flac, x)
-                        writer.write({
+                        fut = flac_pool.submit(write_flac, out_flac, x)
+                        rec = {
                             "id": cid, "audio": out_flac, "text": hyp, "duration": round(dur, 3),
                             "source": "yodas_it", "kind": "real", "split": "train",
                             "speaker": f"yodas:{aid}", "text_style": "cased",
-                        })
+                        }
+                        prev_writes.append((fut, rec))
                         seen_ids.add(cid)
                         total_s += dur
                         kept_run += 1
+
+                def flush_pending(pending):
+                    if not pending:
+                        return
+                    # Sort by caption length so Whisper decoder padding is minimal per batch
+                    pending.sort(key=lambda p: len(p[2]))
+                    for k in range(0, len(pending), args.batch_size):
+                        flush_chunk(pending[k:k + args.batch_size])
                     pending.clear()
 
-                with tarfile.open(tar_local, "r:gz") as tf:
-                    members = [m for m in tf.getmembers() if m.isfile()]
-                    for m in tqdm(members, desc=f"{sub}/{sid}", unit="vid", leave=False):
-                        if total_s >= args.target_hours * 3600:
-                            break
-                        aid = os.path.splitext(os.path.basename(m.name))[0]
-                        utts = by_aid.get(aid)
-                        if not utts:
-                            continue
-                        try:
-                            raw_bytes = tf.extractfile(m).read()
-                            wav = load_audio(raw_bytes, sr=SR)
-                        except Exception:
-                            continue
-                        n_wav = len(wav)
-                        for uid, yt in utts.items():
-                            cid = f"yodas:{sub}:{uid}"
-                            if cid in seen_ids:
+                try:
+                    meta_list = json.load(open(txt_local, encoding="utf-8"))
+                    by_aid = {item["audio_id"]: item["text"] for item in meta_list}
+                    pending = []
+
+                    with tarfile.open(tar_local, "r|gz") as tf, \
+                            tqdm(total=len(by_aid), desc=f"{sub}/{sid}", unit="vid", leave=False) as pbar:
+                        for m in tf:
+                            if not m.isfile():
                                 continue
-                            b = parse_utt_bounds(uid)
-                            if not b:
+                            if total_s >= args.target_hours * 3600:
+                                break
+                            aid = os.path.splitext(os.path.basename(m.name))[0]
+                            utts = by_aid.get(aid)
+                            if not utts:
                                 continue
-                            s0, s1 = b
-                            dur = s1 - s0
-                            if not (1.0 <= dur <= 20.0):
+                            pbar.update(1)
+                            try:
+                                raw_bytes = tf.extractfile(m).read()
+                                wav = load_audio(raw_bytes, sr=SR)
+                            except Exception:
                                 continue
-                            i0, i1 = int(s0 * SR), min(n_wav, int(s1 * SR))
-                            if i1 - i0 < SR:
-                                continue
-                            seg = wav[i0:i1]
-                            if float(np.sqrt(np.mean(seg ** 2))) < 1e-3:
-                                continue
-                            pending.append((uid, aid, yt, seg, len(seg) / SR))
-                            if len(pending) >= args.batch_size:
-                                flush_pending()
-                flush_pending()
-            if total_s < args.target_hours * 3600:
-                open(marker, "w").close()
-            shards_run += 1
-            log(f"   done {sub}/{sid}: +{kept_run} kept, {dropped_cer} cer-drop, {dropped_filt} filt-drop | "
-                f"total {total_s/3600:.2f} h")
+                            n_wav = len(wav)
+                            for uid, yt in utts.items():
+                                cid = f"yodas:{sub}:{uid}"
+                                if cid in seen_ids:
+                                    continue
+                                b = parse_utt_bounds(uid)
+                                if not b:
+                                    continue
+                                s0, s1 = b
+                                dur = s1 - s0
+                                if not (1.0 <= dur <= 20.0):
+                                    continue
+                                i0, i1 = int(s0 * SR), min(n_wav, int(s1 * SR))
+                                if i1 - i0 < SR:
+                                    continue
+                                seg = wav[i0:i1]
+                                if float(np.sqrt(np.mean(seg ** 2))) < 1e-3:
+                                    continue
+                                pending.append((uid, aid, yt, seg, len(seg) / SR))
+                                if len(pending) >= buf_limit:
+                                    flush_pending(pending)
+                    flush_pending(pending)
+                    drain_writes()
+                finally:
+                    drain_writes()
+                    shutil.rmtree(tmp, ignore_errors=True)
+
+                if total_s < args.target_hours * 3600:
+                    open(marker, "w").close()
+                log(f"   done {sub}/{sid}: +{kept_run} kept, {dropped_cer} cer-drop, {dropped_filt} filt-drop | "
+                    f"total {total_s/3600:.2f} h")
+        finally:
+            if prefetched is not None and prefetched.done() and not prefetched.cancelled():
+                try:
+                    ptmp, _, _ = prefetched.result()
+                    shutil.rmtree(ptmp, ignore_errors=True)
+                except Exception:
+                    pass
 
     log(f"== finished: {len(seen_ids)} clips ({total_s/3600:.1f} h) -> {manifest_path}")
 
