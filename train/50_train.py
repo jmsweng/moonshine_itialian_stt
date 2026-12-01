@@ -199,7 +199,7 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
     longest = 0.0
     for i in order:
         d = recs[i]["duration"]
-        if batch and max(longest, d) * (len(batch) + 1) > batch_seconds:
+        if batch and (max(longest, d) * (len(batch) + 1) > batch_seconds or len(batch) >= 96):
             flush(batch)
             batch, longest = [], 0.0
         batch.append(i)

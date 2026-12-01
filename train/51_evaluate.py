@@ -16,6 +16,8 @@ import os
 import re
 import sys
 
+os.environ.setdefault("TORCH_BLAS_PREFER_HIPBLASLT", "0")
+
 import torch
 import yaml
 
@@ -49,10 +51,30 @@ def main():
     cfg = yaml.safe_load(open(args.config))
     ds_dir = os.path.join(DIRS["dataset"], cfg["name"])
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda" and torch.version.hip:
+        torch.backends.cudnn.enabled = False
+        try:
+            torch.backends.cuda.preferred_blas_library("cublas")
+        except Exception:
+            pass
+        if cfg["train"].get("math_sdp", False):
+            torch.backends.cuda.enable_flash_sdp(False)
+            torch.backends.cuda.enable_mem_efficient_sdp(False)
+            torch.backends.cuda.enable_math_sdp(True)
     from transformers import AutoProcessor, MoonshineStreamingForConditionalGeneration
     processor = AutoProcessor.from_pretrained(args.model)
     model = MoonshineStreamingForConditionalGeneration.from_pretrained(
         args.model, attn_implementation=args.attn or cfg["train"].get("attn_implementation", "sdpa")).to(device)
+    if device == "cuda" and torch.version.hip:
+        def _wrap_fp32(orig):
+            def _fp32_conv(x, *a, **kw):
+                with torch.autocast(device_type="cuda", enabled=False):
+                    out = orig(x.float(), *a, **kw)
+                return ((out[0].to(x.dtype),) + out[1:]) if isinstance(out, tuple) else out.to(x.dtype)
+            return _fp32_conv
+        for m in model.modules():
+            if isinstance(m, torch.nn.Conv1d):
+                m.forward = _wrap_fp32(m.forward)
 
     files = [os.path.join(ds_dir, f"eval_{s}.jsonl") for s in args.sets] if args.sets else \
         sorted(p for p in os.listdir(ds_dir) if p.startswith("eval_"))
