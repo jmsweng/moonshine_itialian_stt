@@ -31,6 +31,8 @@ import shutil
 import sys
 import time
 
+os.environ.setdefault("TORCH_BLAS_PREFER_HIPBLASLT", "0")
+
 import numpy as np
 import soundfile as sf
 import torch
@@ -307,7 +309,11 @@ def main():
         # MIOpen's bf16 Conv1d backward solver crashes (hipErrorLaunchFailure) on gfx1201;
         # Moonshine only has tiny frontend Conv1ds, so PyTorch's native HIP GEMM conv path is fast & stable.
         torch.backends.cudnn.enabled = False
-        log("   ROCm detected: disabled MIOpen (torch.backends.cudnn.enabled=False) for conv stability")
+        try:
+            torch.backends.cuda.preferred_blas_library("cublas")
+        except Exception:
+            pass
+        log("   ROCm detected: disabled MIOpen & hipBLASLt (rocBLAS + fp32 Conv1d) for gfx1201 stability")
     if device == "cuda" and tc.get("math_sdp", False):
         torch.backends.cuda.enable_flash_sdp(False)
         torch.backends.cuda.enable_mem_efficient_sdp(False)
@@ -324,6 +330,18 @@ def main():
     processor = AutoProcessor.from_pretrained(src if resume or args.init_from else tc["base_model"])
     model = MoonshineStreamingForConditionalGeneration.from_pretrained(
         src, attn_implementation=tc.get("attn_implementation", "sdpa"), dtype=torch.float32).to(device)
+    if device == "cuda" and torch.version.hip:
+        n_conv = 0
+        for m in model.modules():
+            if isinstance(m, torch.nn.Conv1d):
+                orig = m.forward
+                def _fp32_conv(x, _orig=orig):
+                    with torch.autocast(device_type="cuda", enabled=False):
+                        return _orig(x.float()).to(x.dtype)
+                m.forward = _fp32_conv
+                n_conv += 1
+        if n_conv:
+            log(f"   ROCm: wrapped {n_conv} Conv1d layer(s) in fp32")
     tok = processor.tokenizer
     if model.config.decoder_start_token_id is None:
         model.config.decoder_start_token_id = tok.bos_token_id
