@@ -23,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from itstt import DIRS, log  # noqa: E402
 from itstt import manifest as mf  # noqa: E402
+from itstt.itn import normalize_numbers_it  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("trainmod", os.path.join(HERE, "50_train.py"))
 trainmod = importlib.util.module_from_spec(spec)
@@ -43,6 +44,7 @@ def main():
     ap.add_argument("--sets", nargs="*", help="eval set names (default: all eval_*.jsonl in the dataset dir)")
     ap.add_argument("--max-clips", type=int, default=0)
     ap.add_argument("--attn", default=None)
+    ap.add_argument("--itn", action="store_true", help="apply Italian ITN number normalization to hypotheses")
     args = ap.parse_args()
     cfg = yaml.safe_load(open(args.config))
     ds_dir = os.path.join(DIRS["dataset"], cfg["name"])
@@ -61,7 +63,9 @@ def main():
         if not recs:
             continue
         name = os.path.basename(f)[5:-6]
-        res, hyps = trainmod.evaluate(model, processor, recs, device, max_clips=args.max_clips or None, desc=name)
+        post = normalize_numbers_it if args.itn else None
+        res, hyps = trainmod.evaluate(model, processor, recs, device,
+                                      max_clips=args.max_clips or None, desc=name, postprocess=post)
         n = len(hyps)
         empty = sum(1 for h in hyps if not h.strip())
         long_ = sum(1 for r, h in zip(recs, hyps) if len(h.split()) > 1.5 * len(r["text"].split()) + 3)

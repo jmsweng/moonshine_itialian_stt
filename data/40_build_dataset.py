@@ -26,6 +26,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from itstt import DIRS, ensure_dirs, log  # noqa: E402
 from itstt import manifest as mf  # noqa: E402
+from itstt.itn import normalize_numbers_it  # noqa: E402
 from itstt.textnorm import dedupe_key  # noqa: E402
 
 
@@ -138,6 +139,18 @@ def main():
     for name, c in real + synth:
         train += c
         stats["train"][name] = {"clips": len(c), "hours": round(mf.hours(c), 2)}
+    if dcfg.get("normalize_numbers", False):
+        changed = 0
+        normed = []
+        for r in train:
+            t2 = normalize_numbers_it(r["text"])
+            if t2 != r["text"]:
+                changed += 1
+                r = {**r, "text": t2}
+            normed.append(r)
+        train = normed
+        stats["normalized_numbers_changed"] = changed
+        log(f"   normalize_numbers: updated {changed}/{len(train)} train labels")
     rng.shuffle(train)
     th = mf.hours(train)
     sh = sum(mf.hours(c) for _, c in synth)

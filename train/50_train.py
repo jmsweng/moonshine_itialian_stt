@@ -169,7 +169,7 @@ class Collator:
 # ------------------------------------------------------------------ eval
 
 @torch.no_grad()
-def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, desc="valid"):
+def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, desc="valid", postprocess=None):
     import jiwer
     from tqdm import tqdm
     model.eval()
@@ -207,6 +207,9 @@ def evaluate(model, processor, recs, device, batch_seconds=600, max_clips=None, 
     if batch:
         flush(batch)
     pbar.close()
+
+    if postprocess is not None:
+        hyps = [postprocess(h) for h in hyps]
 
     refs = [r["text"] for r in recs]
     res = {"n": len(recs)}
@@ -429,6 +432,7 @@ def main():
 
     model.train()
     accum = tc.get("grad_accum", 1)
+    ls = tc.get("label_smoothing", 0.0)
     run_t0, start_step = time.time(), step
     t0, seen_s, tokens, losses = run_t0, 0.0, 0, []
     while step < total:
@@ -441,14 +445,24 @@ def main():
             batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
             with torch.autocast(device_type=device, dtype=torch.bfloat16, enabled=device == "cuda"):
                 out = model(**batch)
-            loss = out.loss / accum
+            if ls > 0:
+                logits = out.logits.float()
+                raw_loss = torch.nn.functional.cross_entropy(
+                    logits.reshape(-1, logits.size(-1)),
+                    batch["labels"].reshape(-1),
+                    ignore_index=-100,
+                    label_smoothing=ls,
+                )
+            else:
+                raw_loss = out.loss
+            loss = raw_loss / accum
             if not torch.isfinite(loss):
                 log(f"!! non-finite loss at step {step}, skipping batch")
                 opt.zero_grad(set_to_none=True)
                 micro = 0
                 continue
             loss.backward()
-            losses.append(out.loss.item())
+            losses.append(raw_loss.item())
             seen_s += sum(ds.recs[i]["duration"] for i in idx.tolist())
             tokens += int((batch["labels"] != -100).sum())
             micro += 1

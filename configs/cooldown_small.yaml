@@ -1,0 +1,61 @@
+# Stage-2 clean cooldown fine-tune: starts from full_small/best, drops MLS (restored punct/casing)
+# and normalizes spelled-out numbers to digits for cleaner raw WER and kiosk display output.
+name: cooldown_small
+
+dataset:
+  min_duration: 0.5
+  max_duration: 20.0
+  synthetic_share: 0.25
+  normalize_numbers: true        # convert spelled-out numbers -> digits in training labels
+  train:
+    cv: null                     # ~295 h real, native casing/punctuation
+    voxpopuli: null              # ~52 h real, native casing/punctuation
+    mls: 0                       # drop MLS (restored punctuation/lowercase proper nouns hurt raw WER)
+    tts_kokoro: 100              # in-domain kiosk/travel sentences + digits
+    tts_piper: 40
+    tts_xtts: 0
+  valid:
+    fleurs_dev: null
+    cv_dev: 2000
+  eval:
+    fleurs_test: fleurs_test
+    cv_test: cv_test
+    kiosk: kiosk_test
+
+train:
+  base_model: moonshine-ai/moonshine-streaming-small
+  attn_implementation: sdpa
+  math_sdp: true
+  lr: 1.5e-5
+  encoder_lr_scale: 0.3
+  weight_decay: 0.01
+  label_smoothing: 0.05
+  warmup_steps: 200
+  max_steps: 3000                # ~2 epochs on ~460 h
+  min_lr_ratio: 0.05
+  max_batch_seconds: 350
+  max_batch_size: 64
+  grad_accum: 3
+  max_label_tokens: 200
+  augment: true
+  eval_every: 250
+  eval_max_clips: 1500
+  save_every: 500
+  keep_last: 3
+  num_workers: 12
+  seed: 1
+
+augment:
+  p_speed: 0.3
+  speed_range: [0.93, 1.07]
+  p_rir: 0.2
+  p_noise: 0.35
+  snr_db: [5, 30]
+  noise_mix: {kiosk: 0.4, noise: 0.3, babble: 0.2, music: 0.1}
+  p_bandpass: 0.15
+  p_gain: 0.35
+  gain_db: [-12, 4]
+  p_clip: 0.01
+  p_pad: 0.4
+  pad_ms: [0, 300]
+  synthetic_extra: 0.10
