@@ -1,0 +1,65 @@
+# v2 production run: moonshine-streaming-small trained on ~1,550+ h real Italian
+# (1,000 h Whisper-pseudo-labeled YODAS2 spontaneous YouTube + CV + VoxPopuli + light MLS)
+# + 180 h synthetic kiosk/travel speech. Warm-starts from cooldown_small/best.
+name: v2_small
+
+dataset:
+  min_duration: 0.5
+  max_duration: 20.0
+  synthetic_share: 0.15
+  normalize_numbers: true        # align CV/MLS numbers with Whisper/FLEURS/kiosk digits
+  train:
+    yodas_it: 1000               # real spontaneous YouTube Italian (Whisper Large v3 Turbo pseudo-labeled)
+    cv: null                     # ~295 h real
+    voxpopuli: null              # ~52 h real
+    mls: 120                     # capped & down-weighted (restored punct)
+    tts_kokoro: 120              # in-domain kiosk/travel sentences
+    tts_piper: 60
+    tts_xtts: 0
+  valid:
+    fleurs_dev: null
+    cv_dev: 2000
+  eval:
+    fleurs_test: fleurs_test
+    cv_test: cv_test
+    kiosk: kiosk_test
+
+train:
+  base_model: moonshine-ai/moonshine-streaming-small
+  attn_implementation: sdpa
+  math_sdp: true
+  lr: 3.0e-5                     # warm-starting from cooldown_small/best (already knows Italian)
+  encoder_lr_scale: 0.5
+  weight_decay: 0.01
+  label_smoothing: 0.05
+  warmup_steps: 1000
+  max_steps: 25000               # ~5 epochs over ~1,600 h (warm-start converges fast)
+  min_lr_ratio: 0.05
+  max_batch_seconds: 350
+  max_batch_size: 64
+  grad_accum: 3
+  max_label_tokens: 200
+  source_weights:
+    mls: 0.4
+  augment: true
+  eval_every: 1250
+  eval_max_clips: 1500
+  save_every: 500
+  keep_last: 3
+  num_workers: 12
+  seed: 2
+
+augment:
+  p_speed: 0.4
+  speed_range: [0.92, 1.08]
+  p_rir: 0.25
+  p_noise: 0.5
+  snr_db: [2, 28]
+  noise_mix: {kiosk: 0.4, noise: 0.3, babble: 0.2, music: 0.1}
+  p_bandpass: 0.25
+  p_gain: 0.4
+  gain_db: [-14, 5]
+  p_clip: 0.02
+  p_pad: 0.45
+  pad_ms: [0, 350]
+  synthetic_extra: 0.15
