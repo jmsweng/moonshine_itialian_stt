@@ -107,6 +107,7 @@ def transcribe_batch(audios, processor, model, device, dtype):
         do_sample=False,
         num_beams=1,
         max_new_tokens=220,
+        max_length=None,
         **kw,
     )
     return [t.strip() for t in processor.batch_decode(gen, skip_special_tokens=True)]
