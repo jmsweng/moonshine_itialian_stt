@@ -331,14 +331,19 @@ def main():
     model = MoonshineStreamingForConditionalGeneration.from_pretrained(
         src, attn_implementation=tc.get("attn_implementation", "sdpa"), dtype=torch.float32).to(device)
     if device == "cuda" and torch.version.hip:
+        def _wrap_fp32(orig):
+            def _fp32_conv(x, *args, **kwargs):
+                with torch.autocast(device_type="cuda", enabled=False):
+                    out = orig(x.float(), *args, **kwargs)
+                if isinstance(out, tuple):
+                    return (out[0].to(x.dtype),) + out[1:]
+                return out.to(x.dtype)
+            return _fp32_conv
+
         n_conv = 0
         for m in model.modules():
             if isinstance(m, torch.nn.Conv1d):
-                orig = m.forward
-                def _fp32_conv(x, _orig=orig):
-                    with torch.autocast(device_type="cuda", enabled=False):
-                        return _orig(x.float()).to(x.dtype)
-                m.forward = _fp32_conv
+                m.forward = _wrap_fp32(m.forward)
                 n_conv += 1
         if n_conv:
             log(f"   ROCm: wrapped {n_conv} Conv1d layer(s) in fp32")
