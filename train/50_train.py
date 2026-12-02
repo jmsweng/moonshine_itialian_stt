@@ -458,7 +458,12 @@ def main():
             loss = raw_loss / accum
             if not torch.isfinite(loss):
                 log(f"!! non-finite loss at step {step}, skipping batch")
+                del out, raw_loss, loss
+                if ls > 0:
+                    del logits
                 opt.zero_grad(set_to_none=True)
+                if device == "cuda":
+                    torch.cuda.empty_cache()
                 micro = 0
                 continue
             loss.backward()
