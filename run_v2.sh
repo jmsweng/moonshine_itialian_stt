@@ -33,10 +33,30 @@ if run 2; then
   python data/40_build_dataset.py "$CFG"
 fi
 
-# --- 3. Train v2_small (warm-start from cooldown_small/best)
+# --- 3. Train v2_small (warm-start from cooldown_small/best; auto-resume on transient ROCm aborts)
 if run 3; then
   echo "== [3/5] Training v2_small (init from $INIT)"
-  python train/50_train.py "$CFG" --init-from "$INIT"
+  MAX_RETRIES="${MAX_RETRIES:-25}"
+  for attempt in $(seq 1 "$MAX_RETRIES"); do
+    t0=$(date +%s)
+    set +e
+    python train/50_train.py "$CFG" --init-from "$INIT"
+    rc=$?
+    set -e
+    [[ "$rc" -eq 0 ]] && break
+    elapsed=$(( $(date +%s) - t0 ))
+    if [[ "$elapsed" -lt 90 || "$attempt" -ge "$MAX_RETRIES" ]]; then
+      echo "!! training exited ($rc) after ${elapsed}s (attempt $attempt/$MAX_RETRIES); aborting"
+      exit "$rc"
+    fi
+    echo "!! training exited ($rc) after ${elapsed}s; checking GPU health before auto-resume..."
+    sleep 10
+    if ! python -c "import torch; assert torch.cuda.is_available(); x = torch.ones(1024, device='cuda'); assert (x @ x).item() == 1024.0"; then
+      echo "!! GPU health check failed (reboot needed); aborting"
+      exit "$rc"
+    fi
+    echo "== GPU healthy; resuming from latest checkpoint (attempt $((attempt + 1))/$MAX_RETRIES)"
+  done
 fi
 
 # --- 4. Evaluate v2_small/best
